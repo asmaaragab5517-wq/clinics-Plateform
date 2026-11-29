@@ -8,7 +8,7 @@ import type { Principal, RequestMeta } from '../common/principal';
 import { AuditService, BOX, Tenancy } from '../common/services';
 import { TokenService } from '../common/tokens';
 import { DomainError, badRequest, notFound } from '../common/errors';
-import { parse, uuid } from '../common/zod';
+import { parse, parsePatch, uuid } from '../common/zod';
 import { assertPlanLimit } from './platform';
 
 const settingsSchema = z.object({
@@ -160,15 +160,18 @@ export class OrgController {
   @Staff('clinic:edit')
   updateClinic(@Auth() p: Principal, @Param('id') id: string, @Body() body: unknown, @Meta() meta: RequestMeta) {
     const s = asStaff(p);
-    const c = parse(clinicSchema.partial().extend({ specialtyIds: z.array(z.guid()).optional(), isActive: z.boolean().optional(), clearPosition: z.literal(true).optional() }), body);
+    const c = parsePatch(clinicSchema.partial().extend({ specialtyIds: z.array(z.guid()).optional(), isActive: z.boolean().optional(), clearPosition: z.literal(true).optional() }), body);
     if (c.clearPosition && (c.lat !== undefined || c.lng !== undefined)) throw badRequest('position_conflict');
     if ((c.lat === undefined) !== (c.lng === undefined)) throw badRequest('position_needs_lat_and_lng');
     return this.tenancy.run(s, async (tx) => {
       if (c.clearPosition) {
         // A clinic without a map position cannot check clock-ins by radius, so keep the position while a rule uses it.
-        const cur = await tx.maybeOne<{ geofence: string | null }>(`select settings -> 'attendance' ->> 'geofenceMeters' as geofence from clinics where id = $1 for update`, [uuid(id)]);
+        const cur = await tx.maybeOne<{ geofence: string | null; mode: string | null }>(
+          `select settings -> 'attendance' ->> 'geofenceMeters' as geofence, settings -> 'attendance' ->> 'mode' as mode from clinics where id = $1 for update`,
+          [uuid(id)],
+        );
         if (!cur) throw notFound('clinic');
-        if (cur.geofence) throw new DomainError('clinic_location_in_use', HttpStatus.CONFLICT);
+        if (cur.geofence && cur.mode && cur.mode !== 'off') throw new DomainError('clinic_location_in_use', HttpStatus.CONFLICT);
         await tx.query('update clinics set lat = null, lng = null where id = $1', [id]);
       }
       const row = await tx.maybeOne(

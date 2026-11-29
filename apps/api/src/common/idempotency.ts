@@ -1,4 +1,4 @@
-import { CallHandler, ExecutionContext, HttpStatus, Injectable, NestInterceptor } from '@nestjs/common';
+import { CallHandler, ExecutionContext, HttpStatus, Injectable, Logger, NestInterceptor } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Observable, catchError, from, mergeMap, of, throwError } from 'rxjs';
 import type { Request, Response } from 'express';
@@ -7,6 +7,8 @@ import type { Principal } from './principal';
 import { Tenancy } from './services';
 
 const MAX_STORED = 256_000;
+/** A reservation older than this whose request never finished is treated as abandoned (long imports, payroll runs). */
+const STALE_PENDING = '10 minutes';
 
 /**
  * Idempotency-Key for staff and patient writes. The first request with a key reserves it for that caller and stores
@@ -16,6 +18,7 @@ const MAX_STORED = 256_000;
  */
 @Injectable()
 export class IdempotencyInterceptor implements NestInterceptor {
+  private readonly log = new Logger('Idempotency');
   constructor(private readonly tenancy: Tenancy) {}
 
   intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
@@ -26,6 +29,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const key = typeof raw === 'string' ? raw.trim() : '';
     const p = req.principal;
     if (!key || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) || !p || (p.kind !== 'staff' && p.kind !== 'patient')) return next.handle();
+    // Multipart bodies are parsed later by the route's file interceptor, so the file would not be part of the hash;
+    // uploads rely on their own checks instead of a replay that could return another file's result.
+    if (String(req.headers['content-type'] ?? '').startsWith('multipart/')) return next.handle();
     if (key.length > 100) throw new DomainError('idempotency_key_too_long', HttpStatus.BAD_REQUEST);
     const actor = p.kind === 'staff' ? p.userId : p.accountId;
     const hash = createHash('sha256').update(`${req.method} ${req.originalUrl}\n${JSON.stringify(req.body ?? null)}`).digest('hex');
@@ -38,8 +44,20 @@ export class IdempotencyInterceptor implements NestInterceptor {
           return of(r.body);
         }
         return next.handle().pipe(
-          mergeMap((body) => from(this.store(orgId, actor, key, res.statusCode, body).then(() => body))),
+          // Only a failed handler releases the key. Once the action has succeeded, failing to store its response must not
+          // let a retry run it again: the reservation stays pending and a retry gets 409 until it goes stale.
           catchError((e) => from(this.release(orgId, actor, key)).pipe(mergeMap(() => throwError(() => e)))),
+          mergeMap((body) =>
+            from(
+              this.store(orgId, actor, key, res.statusCode, body).then(
+                () => body,
+                (e: Error) => {
+                  this.log.error(`could not store the response for an idempotency key: ${e.message}`);
+                  return body;
+                },
+              ),
+            ),
+          ),
         );
       }),
     );
@@ -54,9 +72,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
       );
       if (ins) return { replay: false as const };
       const row = await tx.one<{ request_hash: string; state: string; status: number | null; body: unknown; stale: boolean; expired: boolean }>(
-        `select request_hash, state, status, body, created_at < now() - interval '60 seconds' as stale, created_at < now() - interval '24 hours' as expired
+        `select request_hash, state, status, body, created_at < now() - $3::interval as stale, created_at < now() - interval '24 hours' as expired
          from idempotency_responses where actor_id = $1 and key = $2 for update`,
-        [actor, key],
+        [actor, key, STALE_PENDING],
       );
       if (row.expired || (row.state === 'pending' && row.stale)) {
         // An old key, or a reservation whose request never finished: start again.

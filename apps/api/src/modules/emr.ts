@@ -362,7 +362,18 @@ export class EmrController {
       if (!def) throw notFound('custom_field');
       const name = (Buffer.from(file?.originalname ?? 'file', 'latin1').toString('utf8') || 'file').slice(0, 255);
       const d = await storeDocument({ storage: this.storage, av: this.av }, tx, { orgId: s.orgId, patientId, title: `${def.label_en || def.label_ar} - ${name}`, kind: 'custom_field', file, patientProvided: false, actorId: s.userId });
+      // The attachment it replaces is removed, so the patient's documents list holds one file per field.
+      const prev = await tx.maybeOne<{ id: string; storage_key: string }>(
+        `select d.id, d.storage_key from patients pt join documents d on d.patient_id = pt.id and d.kind = 'custom_field'
+           and (pt.custom_fields -> $2 ->> 'documentId') ~* '^[0-9a-f-]{36}$' and d.id::text = (pt.custom_fields -> $2 ->> 'documentId')
+         where pt.id = $1`,
+        [patientId, key],
+      );
       await tx.query(`update patients set custom_fields = custom_fields || jsonb_build_object($2::text, jsonb_build_object('documentId', $3::text, 'name', $4::text)) where id = $1`, [patientId, key, d.id, name]);
+      if (prev) {
+        await tx.query('delete from documents where id = $1', [prev.id]);
+        void this.storage.delete(prev.storage_key).catch(() => undefined);
+      }
       await this.audit.record(tx, s, meta, { action: 'patient.custom_field_file', entity: 'patient', entityId: patientId, patientId, details: { key, documentId: d.id } });
       return { key, documentId: d.id, name };
     });
@@ -374,7 +385,13 @@ export class EmrController {
   async fieldFileUrl(@Auth() p: Principal, @Param('patientId') patientId: string, @Param('key') key: string, @Meta() meta: RequestMeta) {
     const d = await this.tenancy.run(p, async (tx) => {
       const row = await tx.maybeOne<{ storage_key: string; title: string; id: string }>(
-        `select d.id, d.storage_key, d.title from patients pt join documents d on d.id = (pt.custom_fields -> $2 ->> 'documentId')::uuid and d.patient_id = pt.id
+        // Only a file-type field, and only the attachment uploaded for it: a value pointing at another document (for
+        // example a clinical one) is not followed. The id is checked before the cast so a bad value is a 404, not a 500.
+        `select d.id, d.storage_key, d.title from patients pt
+           join custom_field_defs f on f.entity = 'patient' and f.type = 'file' and f.key = $2
+           join documents d on d.patient_id = pt.id and d.kind = 'custom_field'
+            and (pt.custom_fields -> $2 ->> 'documentId') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            and d.id = (pt.custom_fields -> $2 ->> 'documentId')::uuid
          where pt.id = $1 and d.scan_status = 'clean'`,
         [uuid(patientId), key],
       );

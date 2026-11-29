@@ -19,7 +19,8 @@ async function serve() {
     try {
       await app.listen(cfg.PORT, '::');
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EAFNOSUPPORT') throw e;
+      // No IPv6 on this host (EAFNOSUPPORT), or IPv6 switched off (EADDRNOTAVAIL).
+      if (!['EAFNOSUPPORT', 'EADDRNOTAVAIL'].includes(String((e as NodeJS.ErrnoException).code))) throw e;
       await app.listen(cfg.PORT, '0.0.0.0');
     }
   }

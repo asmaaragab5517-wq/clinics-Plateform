@@ -24,7 +24,7 @@ import { asStaff } from '../common/auth.guard';
 import type { Principal, RequestMeta, StaffPrincipal } from '../common/principal';
 import { AuditService, Tenancy } from '../common/services';
 import { DomainError, badRequest, conflict, forbidden, notFound } from '../common/errors';
-import { parse, uuid } from '../common/zod';
+import { parse, parsePatch, uuid } from '../common/zod';
 import { BlockList, isIP } from 'node:net';
 import { HrService, type ContractRow } from './hr.service';
 
@@ -693,7 +693,7 @@ export class HrController {
   @Patch('settings')
   @Staff('settings:edit')
   saveSettings(@Auth() p: Principal, @Body() body: unknown, @Meta() meta: RequestMeta) {
-    const b = parse(hrSettingsSchema.partial(), body);
+    const b = parsePatch(hrSettingsSchema.partial(), body);
     return this.tenancy.run(p, async (tx) => {
       const cur = await tx.one<{ settings: Record<string, unknown> }>('select settings from organisations where id = app_org() for update');
       const effective = hrSettingsSchema.parse(hrSettings({ ...(cur.settings.hr as object | undefined), ...b }));

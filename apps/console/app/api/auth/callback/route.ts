@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
     // The API accepts only tokens whose `amr` names an OTP method. The sign-in that enrols the authenticator app
     // does not count as one, so the person is asked to sign in once more with a code instead of meeting a 401.
     const amr = jwtPayload(tokens.accessToken).amr;
-    if (!(Array.isArray(amr) && amr.some((m) => ['otp', 'totp', 'mfa'].includes(String(m))))) {
+    if (serverConfig.requireMfa && !(Array.isArray(amr) && amr.some((m) => ['otp', 'totp', 'mfa'].includes(String(m))))) {
       const next = pending.again ? '/login?error=mfa' : `/login?notice=mfa_enrolled&next=${encodeURIComponent(safeReturnTo(pending.returnTo))}`;
       // End the Keycloak session first: a re-authentication inside the enrolment session would still carry no OTP
       // method, while a fresh sign-in with the new code does.

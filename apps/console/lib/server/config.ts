@@ -18,6 +18,10 @@ export const serverConfig = {
   get clientSecret() {
     return process.env.KEYCLOAK_CLIENT_SECRET ?? '';
   },
+  /** Mirrors the API's STAFF_REQUIRE_MFA: when on, a sign-in whose token names no OTP method is not accepted. */
+  get requireMfa() {
+    return process.env.STAFF_REQUIRE_MFA !== 'false';
+  },
   get consoleUrl() {
     return (process.env.CONSOLE_URL ?? 'http://localhost:3001').replace(/\/$/, '');
   },

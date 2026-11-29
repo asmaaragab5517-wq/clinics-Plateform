@@ -36,6 +36,23 @@ describe('custom-field files (patient:edit, no clinical privilege)', () => {
     expect(link.body.url).toBeTruthy();
   });
 
+  it('replaces the attachment and never follows a field to a clinical document', async () => {
+    const first = await h.http().get(`/v1/patients/${ctx.patient}`).set(auth(h.staff.reception!));
+    const before = first.body.custom_fields.id_copy.documentId;
+    const up = await h.http().post(`/v1/patients/${ctx.patient}/custom-fields/id_copy/file`).set(auth(h.staff.reception!)).attach('file', PDF, 'id2.pdf');
+    expect(up.status).toBe(201);
+    const docs = await h.http().get(`/v1/patients/${ctx.patient}/documents`).set(auth(h.staff.owner!));
+    const ids = docs.body.map((d: { id: string }) => d.id);
+    expect(ids).toContain(up.body.documentId);
+    expect(ids).not.toContain(before);
+    // A clinical document uploaded by a doctor, then pointed at from the field by someone with patient:edit only.
+    const clinical = await h.http().post(`/v1/patients/${ctx.patient}/documents`).set(auth(h.staff.owner!)).field('kind', 'result').field('title', 'Lab').attach('file', PDF, 'lab.pdf');
+    expect(clinical.status, JSON.stringify(clinical.body)).toBe(201);
+    const patch = await h.http().patch(`/v1/patients/${ctx.patient}`).set(auth(h.staff.reception!)).send({ customFields: { id_copy: { documentId: clinical.body.id, name: 'x.pdf' } } });
+    expect(patch.status).toBe(200);
+    expect((await h.http().get(`/v1/patients/${ctx.patient}/custom-fields/id_copy/file`).set(auth(h.staff.reception!))).status).toBe(404);
+  });
+
   it('refuses fields that are not file fields, and unsupported files', async () => {
     expect((await h.http().post(`/v1/patients/${ctx.patient}/custom-fields/nope/file`).set(auth(h.staff.reception!)).attach('file', PDF, 'x.pdf')).status).toBe(404);
     const bad = await h.http().post(`/v1/patients/${ctx.patient}/custom-fields/id_copy/file`).set(auth(h.staff.reception!)).attach('file', Buffer.from('just text'), 'x.txt');
@@ -58,6 +75,18 @@ describe('re-consent signed on the tablet', () => {
     expect(link.status).toBe(200);
     expect(link.body.url).toBeTruthy();
     expect((await h.http().get(`/v1/patients/${ctx.patient}/consents/${unsigned.id}/signature`).set(auth(h.staff.reception!))).status).toBe(404);
+  });
+});
+
+describe('partial updates', () => {
+  it('leave fields that were not sent unchanged', async () => {
+    const before = (await h.http().get('/v1/clinics').set(auth(h.staff.owner!))).body.find((c: { id: string }) => c.id === ctx.clinic);
+    expect(before.phones.length).toBeGreaterThan(0);
+    const r = await h.http().patch(`/v1/clinics/${ctx.clinic}`).set(auth(h.staff.owner!)).send({ city: before.city });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.phones).toEqual(before.phones);
+    expect(r.body.working_hours).toEqual(before.working_hours);
+    expect(r.body.is_public).toBe(before.is_public);
   });
 });
 

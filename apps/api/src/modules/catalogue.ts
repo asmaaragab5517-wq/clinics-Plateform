@@ -5,7 +5,7 @@ import { Auth, Meta, Staff } from '../common/decorators';
 import type { Principal, RequestMeta } from '../common/principal';
 import { AuditService, Tenancy } from '../common/services';
 import { notFound } from '../common/errors';
-import { parse, uuid } from '../common/zod';
+import { parse, parsePatch, uuid } from '../common/zod';
 
 @Controller('v1')
 export class CatalogueController {
@@ -34,7 +34,7 @@ export class CatalogueController {
   @Patch('services/:id')
   @Staff('clinic:edit')
   updateService(@Auth() p: Principal, @Param('id') id: string, @Body() body: unknown, @Meta() meta: RequestMeta) {
-    const s = parse(serviceSchema.partial(), body);
+    const s = parsePatch(serviceSchema.partial(), body);
     return this.tenancy.run(p, async (tx) => {
       const r = await tx.maybeOne(
         `update services set code = coalesce($2, code), name_ar = coalesce($3, name_ar), name_en = coalesce($4, name_en), specialty_id = coalesce($5, specialty_id),

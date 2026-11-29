@@ -70,6 +70,13 @@ describe('Idempotency-Key', () => {
     expect(r.body.error).toBe('request_in_progress');
   });
 
+  it('does not replay uploads (the file is not part of the request hash)', async () => {
+    const r = await h.http().post('/v1/hr/attendance/clock').set(auth(h.staff.nurse!)).set('idempotency-key', 'k-multi').field('action', 'out');
+    const rows = await sql<{ n: number }>(`select count(*)::int as n from idempotency_responses where key = 'k-multi'`);
+    expect(rows[0]!.n).toBe(0);
+    expect(r.headers['idempotent-replayed']).toBeUndefined();
+  });
+
   it('rejects overlong keys', async () => {
     const r = await clock('x'.repeat(101));
     expect(r.status).toBe(400);
