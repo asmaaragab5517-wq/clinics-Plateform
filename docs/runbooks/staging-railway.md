@@ -8,6 +8,7 @@ antivirus), real Keycloak sign-in with TOTP. Production stays on the DigitalOcea
 | Postgres | `ghcr.io/railwayapp-templates/postgres-ssl:16` | App database (volume). |
 | keycloak-db | same image | Keycloak's database (volume). |
 | Redis | `redis:8.2` | Cache, rate limits, BullMQ. |
+| files (bucket) | Railway storage bucket | Patient documents and signatures (`STORAGE_MODE=s3`, `S3_FORCE_PATH_STYLE=false`); the API logs `object storage check passed` at start. |
 | api | `apps/api/Dockerfile` | Pre-deploy: `node packages/db/dist/release-cli.js` (migrations, reference data, demo organisation once with `HF_SEED_DEMO=1`). Health `/health`. |
 | worker | `apps/api/Dockerfile`, start `node apps/worker/dist/main.js` | Scheduled jobs. |
 | keycloak | `infra/keycloak/Dockerfile` | Imports `realm-healthflow-staging.json` on first start. |
@@ -47,5 +48,4 @@ site `site-staging-2bb92172.up.railway.app`, console `console-staging-2e8d0a72.u
   (Users → the user → "Temporarily locked").
 
 ## Limits of this environment
-- Uploaded files live in memory (`STORAGE_MODE=memory`) and are lost on restart; switch to a Railway bucket (S3) when needed.
-- Payments, SMS/WhatsApp, e-receipts, telemedicine and AI run against fakes.
+- Payments, SMS/WhatsApp, e-receipts, telemedicine and AI run against fakes; antivirus scanning is off (`AV_MODE=disabled`).
