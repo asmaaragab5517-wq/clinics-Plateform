@@ -10,6 +10,7 @@ COPY --from=builder /opt/keycloak/ /opt/keycloak/
 COPY infra/keycloak/realm-healthflow-staging.json /opt/keycloak/data/import/realm-healthflow.json
 # TLS ends at the platform's proxy; Keycloak trusts its X-Forwarded-* headers and serves plain HTTP inside.
 ENV KC_HTTP_ENABLED=true KC_HTTP_PORT=8080 KC_PROXY_HEADERS=xforwarded
+USER 1000
 EXPOSE 8080
 ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]
 CMD ["start", "--optimized", "--import-realm"]

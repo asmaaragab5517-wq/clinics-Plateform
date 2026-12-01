@@ -6,8 +6,10 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Both jobs wait for the production backup target (vars.BACKUP_S3_URI, docs/runbooks/backup-restore.md); until it
+  # exists they are skipped instead of failing every night.
   backup:
-    if: github.event.schedule != '0 6 1 * *'
+    if: github.event.schedule != '0 6 1 * *' && vars.BACKUP_S3_URI != ''
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -23,7 +25,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET }}
 
   restore-drill:
-    if: github.event.schedule == '0 6 1 * *'
+    if: github.event.schedule == '0 6 1 * *' && vars.BACKUP_S3_URI != ''
     runs-on: ubuntu-latest
     environment: production
     services:
