@@ -40,7 +40,7 @@ describe('Cequens SMS client', () => {
     const send = calls.find((c) => c.url.endsWith('/sms/v1/messages'))!;
     expect((send.init.headers as Record<string, string>).authorization).toBe('Bearer jwt-1');
     const body = JSON.parse(String(send.init.body));
-    expect(body).toMatchObject({ messageType: 'unicode', recipients: '201001234567', senderName: 'عيادة', dlrUrl: 'https://api.example/v1/webhooks/cequens?token=s3cret' });
+    expect(body).toMatchObject({ acknowledgement: 1, messageType: 'unicode', recipients: '201001234567', senderName: 'عيادة', dlrUrl: 'https://api.example/v1/webhooks/cequens?token=s3cret' });
     await p.send({ channel: 'sms', to: '+201001234567', body: 'Your code is 123456', locale: 'en' } as never);
     expect(JSON.parse(String(calls.at(-1)!.init.body)).messageType).toBe('text');
     expect(tokenCalls).toBe(1); // the JWT is reused

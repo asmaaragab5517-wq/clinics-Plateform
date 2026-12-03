@@ -72,6 +72,8 @@ export class CequensProvider implements ChannelProvider {
           senderName: m.locale === 'ar' ? this.cfg.CEQUENS_SENDER_AR : this.cfg.CEQUENS_SENDER_EN,
           messageType: seg.encoding === 'GSM-7' ? 'text' : 'unicode',
           recipients: recipient,
+          // Ask for delivery receipts (acknowledgement 0|1); Push DLR must also be enabled on the Cequens account.
+          acknowledgement: 1,
           dlrUrl: this.dlrUrl(),
         };
     const post = async (token: string) =>
