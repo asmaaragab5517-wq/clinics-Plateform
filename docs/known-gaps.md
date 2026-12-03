@@ -12,6 +12,9 @@ must be closed before go-live.
 - Docker image build was not exercised in the development sandbox (no registry access); the CI `image` job is the first real build.
 
 ## Security and pipeline
+- Dependency audit: GHSA-ghv9-86vm-4v8m (critical, Windows-only command injection) in `cross-spawn` <7.1.0, inside the
+  Expo CLI. The fixed 7.1.x releases are younger than the 7-day release-age rule; the override to 7.1.2 is scheduled
+  for 2026-12-06, until then the CI `security` job is red on this one advisory.
 - Dependency audit (CI `security` job): no high advisories after the Sprint 22 upgrade (nodemailer 10.4.0, zod 4.6.7,
   postcss override `<8.5.18 → 8.5.33`). Two moderate advisories remain below the CI threshold. The 7-day minimum release age
   stays on; upgrades wait until every locked package has aged.
