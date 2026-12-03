@@ -24,6 +24,10 @@ const schema = z.object({
   PATIENT_JWT_SECRET: z.string().min(32).default('dev-only-patient-jwt-secret-change-me-0123456789'),
   OTP_PEPPER: z.string().default('dev-otp-pepper'),
   OTP_DEV_ECHO: bool.prefault('false'),
+  // Staging only: these numbers (E.164, comma-separated) accept OTP_TEST_CODE and are never sent an SMS, so testers can
+  // sign in while SMS is simulated. Refused in production.
+  OTP_TEST_NUMBERS: z.string().default(''),
+  OTP_TEST_CODE: z.string().regex(/^\d{6}$/).optional(),
   DISPLAY_TOKEN_SECRET: z.string().default('dev-display-token-secret'),
   SHARE_LINK_SECRET: z.string().default('dev-share-link-secret'),
   // Integrations
@@ -33,6 +37,10 @@ const schema = z.object({
   CEQUENS_MODE: z.enum(['fake', 'http']).default('fake'),
   CEQUENS_BASE_URL: z.string().default('https://apis.cequens.com'),
   CEQUENS_API_KEY: z.string().optional(),
+  // Service account username: with CEQUENS_API_KEY it signs in for a JWT (POST /auth/v1/tokens/). A pre-issued JWT can
+  // be given as CEQUENS_ACCESS_TOKEN instead.
+  CEQUENS_USERNAME: z.string().optional(),
+  CEQUENS_ACCESS_TOKEN: z.string().optional(),
   CEQUENS_SENDER_AR: z.string().default('HealthFlow'),
   CEQUENS_SENDER_EN: z.string().default('HealthFlow'),
   CEQUENS_WEBHOOK_SECRET: z.string().default('dev-cequens-webhook-secret'),
@@ -86,7 +94,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (isProd) {
     const missing = (['FIELD_ENCRYPTION_KEY', 'KEYCLOAK_ISSUER', 'REDIS_URL'] as const).filter((k) => !c[k]);
     if (missing.length) throw new Error(`Missing production configuration: ${missing.join(', ')}`);
-    if (c.AUTH_DEV_SECRET || c.OTP_DEV_ECHO) throw new Error('Dev auth options must not be enabled in production');
+    if (c.AUTH_DEV_SECRET || c.OTP_DEV_ECHO || c.OTP_TEST_NUMBERS || c.OTP_TEST_CODE) throw new Error('Dev auth options must not be enabled in production');
     if (c.PATIENT_JWT_SECRET.startsWith('dev-') || c.HEALTHPAY_MODE === 'fake' || c.CEQUENS_MODE === 'fake' || c.STORAGE_MODE === 'memory' || c.AV_MODE === 'disabled' || c.OAUTH_STATE_SECRET.startsWith('dev-') || c.SUPPORT_TOKEN_SECRET.startsWith('dev-')) {
       throw new Error('Production requires real secrets, HealthPay, Cequens, S3 storage and antivirus');
     }

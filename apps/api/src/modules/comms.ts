@@ -8,7 +8,16 @@ import type { Principal, RequestMeta } from '../common/principal';
 import { AuditService, Tenancy } from '../common/services';
 import { parse, uuid } from '../common/zod';
 import { CONFIG, type Config } from '../config';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { verifyCequensSignature } from '../integrations/messaging';
+
+/** Constant-time comparison of the receipt URL token with the configured secret. */
+function tokenMatches(secret: string, token: string | undefined) {
+  if (!token) return false;
+  const a = createHash('sha256').update(secret).digest();
+  const b = createHash('sha256').update(token).digest();
+  return timingSafeEqual(a, b);
+}
 
 @Controller('v1')
 export class CommsController {
@@ -69,11 +78,23 @@ export class CommsController {
   @HttpCode(200)
   async dlr(@Req() req: Request & { rawBody?: Buffer }) {
     const raw = req.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
-    if (!verifyCequensSignature(this.cfg.CEQUENS_WEBHOOK_SECRET, req.headers['x-cequens-signature'] as string | undefined, raw)) throw forbidden('invalid_signature');
-    const evt = parse(z.object({ messageId: z.string().max(200), status: z.string().max(50), errorCode: z.string().optional() }), JSON.parse(raw.toString()));
+    const q = req.query as Record<string, string | undefined>;
+    let evt: { messageId: string; status: string; errorCode?: string };
+    if (q.msgid) {
+      // Cequens push DLR (developer.cequens.com "DLR Webhook"): query parameters, unsigned, so the dlrUrl we send carries
+      // a secret token. statusid 1 = Delivered, 2 = UnDelivered.
+      if (!tokenMatches(this.cfg.CEQUENS_WEBHOOK_SECRET, q.token)) throw forbidden('invalid_signature');
+      const d = parse(z.object({ msgid: z.string().max(200), statusid: z.coerce.number().int(), to: z.string().max(40).optional() }), q);
+      evt = { messageId: d.msgid, status: d.statusid === 1 ? 'Delivered' : d.statusid === 2 ? 'UnDelivered' : `status_${d.statusid}` };
+    } else {
+      // Signed JSON receipts (HMAC-SHA256 of the raw body in X-Cequens-Signature), kept for accounts configured that way.
+      if (!verifyCequensSignature(this.cfg.CEQUENS_WEBHOOK_SECRET, req.headers['x-cequens-signature'] as string | undefined, raw)) throw forbidden('invalid_signature');
+      evt = parse(z.object({ messageId: z.string().max(200), status: z.string().max(50), errorCode: z.string().optional() }), JSON.parse(raw.toString()));
+    }
     const m = (await this.tenancy.db.raw<{ organisation_id: string; id: string }>('select * from message_org($1)', [evt.messageId]))[0];
     if (!m) return { ignored: true };
-    const status = /deliver/i.test(evt.status) ? 'delivered' : /fail|reject|undeliv|expired/i.test(evt.status) ? 'failed' : 'sent';
+    // Failure first: Cequens reports "UnDelivered", which also contains "deliver".
+    const status = /fail|reject|undeliv|expired/i.test(evt.status) ? 'failed' : /deliver/i.test(evt.status) ? 'delivered' : 'sent';
     await this.tenancy.system(m.organisation_id, async (tx) => {
       await tx.query('insert into message_events (organisation_id, message_id, status, payload) values (app_org(), $1, $2, $3)', [m.id, evt.status, JSON.stringify(evt)]);
       await tx.query(`update messages set status = $2, error = coalesce($3, error) where id = $1 and status <> 'delivered'`, [m.id, status, evt.errorCode ?? null]);

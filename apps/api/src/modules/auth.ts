@@ -42,18 +42,26 @@ export class AuthService {
       );
       if (stats.last && Date.now() - new Date(stats.last).getTime() < OTP_RESEND_MS) throw new DomainError('otp_resend_too_soon', HttpStatus.TOO_MANY_REQUESTS);
       if (stats.phone_hour >= OTP_PER_PHONE_HOUR || (ip && stats.ip_hour >= OTP_PER_IP_HOUR)) throw new DomainError('otp_rate_limited', HttpStatus.TOO_MANY_REQUESTS);
-      const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+      const testNumber = this.isTestNumber(phone);
+      const code = testNumber ? this.cfg.OTP_TEST_CODE! : String(randomInt(0, 1_000_000)).padStart(6, '0');
       await tx.query(`update otp_codes set consumed_at = now() where phone = $1 and purpose = $2 and consumed_at is null`, [phone, purpose]);
       await tx.query(
         `insert into otp_codes (organisation_id, phone, purpose, code_hash, expires_at, ip) values (app_org(), $1, $2, $3, $4, $5::inet)`,
         [phone, purpose, this.tokens.hashOtp(phone, code), new Date(Date.now() + OTP_TTL_MS), ip],
       );
       const acct = await tx.maybeOne<{ locale: 'ar' | 'en' }>('select locale from patient_accounts where phone = $1', [phone]);
+      if (testNumber) return { code, messageId: null };
       const [messageId] = await this.messaging.enqueue(tx, { event: 'otp', to: { phone }, locale: acct?.locale ?? 'ar', vars: { code }, channels: ['sms'] });
       return { code, messageId };
     });
     if (messageId) await this.messaging.dispatch(orgId, messageId);
     return { sent: true, expiresInSeconds: OTP_TTL_MS / 1000, resendAfterSeconds: OTP_RESEND_MS / 1000, ...(this.cfg.OTP_DEV_ECHO && !this.cfg.isProd ? { devCode: code } : {}) };
+  }
+
+  /** Staging test numbers (OTP_TEST_NUMBERS) take the fixed OTP_TEST_CODE; never in production (config refuses it). */
+  private isTestNumber(phone: string) {
+    if (this.cfg.isProd || !this.cfg.OTP_TEST_CODE || !this.cfg.OTP_TEST_NUMBERS) return false;
+    return this.cfg.OTP_TEST_NUMBERS.split(',').map((x) => x.trim()).includes(phone);
   }
 
   async verifyOtp(orgId: string, phone: string, code: string, deviceId: string | undefined, meta: RequestMeta) {

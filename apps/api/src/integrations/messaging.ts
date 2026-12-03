@@ -26,33 +26,77 @@ export const SMS_COST_PER_SEGMENT = 25; // piastres, configurable per contract
 export const WHATSAPP_COST = 40;
 
 /**
- * Cequens SMS + WhatsApp (FR-COM-1). Sender ID depends on language (Arabic/Latin approved IDs).
- * Endpoint paths follow Cequens' messaging API; see docs/integrations/cequens.md.
+ * Cequens SMS + WhatsApp (FR-COM-1), per developer.cequens.com: sign in with the service username and API key for a
+ * JWT (POST /auth/v1/tokens/), send with POST /sms/v1/messages and `Authorization: Bearer <JWT>`. Arabic and other
+ * non-GSM text goes as messageType "unicode". Delivery receipts come back to dlrUrl (see the webhook in comms.ts).
  */
 @Injectable()
 export class CequensProvider implements ChannelProvider {
   private readonly log = new Logger('Cequens');
+  private token: string | null = null;
   constructor(@Inject(CONFIG) private readonly cfg: Config) {}
+
+  /** The JWT to send. Cached; signed in again once when Cequens answers 401. */
+  private async accessToken(refresh = false): Promise<string> {
+    if (this.cfg.CEQUENS_ACCESS_TOKEN) return this.cfg.CEQUENS_ACCESS_TOKEN;
+    if (this.token && !refresh) return this.token;
+    if (!this.cfg.CEQUENS_USERNAME || !this.cfg.CEQUENS_API_KEY) throw new Error('cequens_not_configured');
+    const res = await fetch(`${this.cfg.CEQUENS_BASE_URL}/auth/v1/tokens/`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ apiKey: this.cfg.CEQUENS_API_KEY, userName: this.cfg.CEQUENS_USERNAME }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const json = (await res.json().catch(() => ({}))) as { data?: { access_token?: string } };
+    if (!res.ok || !json.data?.access_token) {
+      this.log.warn(`Cequens sign-in failed ${res.status}`);
+      throw new Error(`cequens_signin_${res.status}`);
+    }
+    this.token = json.data.access_token;
+    return this.token;
+  }
+
+  /** Delivery receipts URL. Cequens does not sign receipts, so the URL carries a secret the webhook checks. */
+  dlrUrl() {
+    return `${this.cfg.API_PUBLIC_URL}/v1/webhooks/cequens?token=${encodeURIComponent(this.cfg.CEQUENS_WEBHOOK_SECRET)}`;
+  }
 
   async send(m: OutboundMessage): Promise<SendResult> {
     const recipient = m.to.replace(/^\+/, '');
     const isWa = m.channel === 'whatsapp';
+    const seg = smsSegments(m.body);
     const body = isWa
       ? { recipient, type: 'template', template: { name: m.providerTemplateId, language: m.locale, parameters: Object.values(m.templateVars ?? {}) } }
-      : { messageText: m.body, senderName: m.locale === 'ar' ? this.cfg.CEQUENS_SENDER_AR : this.cfg.CEQUENS_SENDER_EN, messageType: 'text', recipients: recipient, dlrUrl: `${this.cfg.API_PUBLIC_URL}/v1/webhooks/cequens` };
-    const res = await fetch(`${this.cfg.CEQUENS_BASE_URL}${isWa ? '/whatsapp/v1/messages' : '/sms/v1/messages'}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${this.cfg.CEQUENS_API_KEY}` },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) {
-      this.log.warn(`Cequens ${m.channel} failed ${res.status}`);
-      throw new Error(`cequens_${res.status}`);
+      : {
+          messageText: m.body,
+          senderName: m.locale === 'ar' ? this.cfg.CEQUENS_SENDER_AR : this.cfg.CEQUENS_SENDER_EN,
+          messageType: seg.encoding === 'GSM-7' ? 'text' : 'unicode',
+          recipients: recipient,
+          dlrUrl: this.dlrUrl(),
+        };
+    const post = async (token: string) =>
+      fetch(`${this.cfg.CEQUENS_BASE_URL}${isWa ? '/whatsapp/v1/messages' : '/sms/v1/messages'}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15000),
+      });
+    let res = await post(await this.accessToken());
+    if (res.status === 401 && !this.cfg.CEQUENS_ACCESS_TOKEN) res = await post(await this.accessToken(true));
+    const json = (await res.json().catch(() => ({}))) as {
+      replyCode?: number;
+      data?: { SentSMSIDs?: { SMSId: string }[]; InvalidRecipients?: string; messageId?: string };
+      error?: { internalErrors?: { code: number; details: string }[] };
+    };
+    if (!res.ok || (json.replyCode !== undefined && json.replyCode !== 0)) {
+      // e.g. -12 invalid sender name, -17 not enough credits, -6 no valid recipient (developer.cequens.com).
+      const code = json.error?.internalErrors?.[0]?.code;
+      this.log.warn(`Cequens ${m.channel} failed ${res.status}${code !== undefined ? ` (code ${code}: ${json.error?.internalErrors?.[0]?.details})` : ''}`);
+      throw new Error(`cequens_${code ?? res.status}`);
     }
-    const json = (await res.json()) as { data?: { SentSMSIDs?: { SMSId: string }[]; messageId?: string } };
+    if (!isWa && json.data?.InvalidRecipients) throw new Error('cequens_invalid_recipient');
     const id = json.data?.SentSMSIDs?.[0]?.SMSId ?? json.data?.messageId ?? randomUUID();
-    const segments = isWa ? 1 : smsSegments(m.body).segments;
+    const segments = isWa ? 1 : seg.segments;
     return { providerMessageId: id, segments, cost: isWa ? WHATSAPP_COST : segments * SMS_COST_PER_SEGMENT };
   }
 }
