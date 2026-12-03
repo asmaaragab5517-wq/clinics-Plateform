@@ -111,8 +111,18 @@ export interface Antivirus {
 
 /** ClamAV clamd INSTREAM client. */
 @Injectable()
-export class ClamdAntivirus implements Antivirus {
+export class ClamdAntivirus implements Antivirus, OnApplicationBootstrap {
+  private readonly log = new Logger('Antivirus');
   constructor(@Inject(CONFIG) private readonly cfg: Config) {}
+
+  /** Scan the EICAR test signature and a clean sample at startup, so a broken clamd link shows in the logs at once. */
+  async onApplicationBootstrap() {
+    // The harmless EICAR test string, assembled at runtime so the source file itself is not flagged by scanners.
+    const eicar = Buffer.from(['X5O!P%@AP[4\\PZX54(P^)7CC)7}$', 'EICAR-STANDARD-', 'ANTIVIRUS-TEST-FILE!$H+H*'].join(''));
+    const [bad, good] = [await this.scan(eicar), await this.scan(Buffer.from('healthflow antivirus check'))];
+    if (bad === 'infected' && good === 'clean') this.log.log(`clamd check passed (${this.cfg.CLAMD_HOST}:${this.cfg.CLAMD_PORT})`);
+    else this.log.error(`clamd check failed: test signature ${bad}, clean sample ${good}`);
+  }
   scan(buf: Buffer): Promise<ScanResult> {
     return new Promise((resolve) => {
       const sock = connect(this.cfg.CLAMD_PORT, this.cfg.CLAMD_HOST);
