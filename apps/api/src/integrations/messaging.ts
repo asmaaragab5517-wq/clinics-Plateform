@@ -68,7 +68,9 @@ export class CequensProvider implements ChannelProvider {
     const body = isWa
       ? { recipient, type: 'template', template: { name: m.providerTemplateId, language: m.locale, parameters: Object.values(m.templateVars ?? {}) } }
       : {
-          messageText: m.body,
+          // Cequens rejects raw Arabic as "unicode" (code -17 "Invalid Unicode data"): unicode text goes hex-encoded as
+          // UCS-2 big-endian. Verified on a real handset, December 2026.
+          messageText: seg.encoding === 'GSM-7' ? m.body : Buffer.from(m.body, 'utf16le').swap16().toString('hex').toUpperCase(),
           senderName: m.locale === 'ar' ? this.cfg.CEQUENS_SENDER_AR : this.cfg.CEQUENS_SENDER_EN,
           messageType: seg.encoding === 'GSM-7' ? 'text' : 'unicode',
           recipients: recipient,
