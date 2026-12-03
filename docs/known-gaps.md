@@ -4,7 +4,8 @@ Collected from the build and the front-end integration reviews. None blocks the 
 must be closed before go-live.
 
 ## Needs external input
-- **pilot** HealthPay and Cequens endpoint contracts are assumptions (`docs/integrations`); confirm with each provider.
+- **pilot** HealthPay endpoint contract is an assumption (`docs/integrations/healthpay.md`); confirm with the provider.
+  Cequens SMS is confirmed against its docs and real sends (Dec 2026); WhatsApp and Push DLR are still to confirm.
 - **pilot** Licensed Egyptian drug list (D10) and full ICD-10 with Arabic titles; clinician sign-off on `docs/glossary.ar.md` and templates.
 - **pilot** Legal texts for consents/privacy/terms (counsel); PDPL hosting opinion (D1).
 - **pilot** External penetration test; Lighthouse/axe runs and RTL screenshot approval on staging; k6 run on staging.
