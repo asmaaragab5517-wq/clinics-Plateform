@@ -14,3 +14,5 @@ trustPolicy: no-downgrade
 # Security overrides: postcss inside Next.js (GHSA-6g55-p6wh-862q, GHSA-r28c-9q8g-f849).
 overrides:
   "postcss@<8.5.18": 8.5.33
+  # GHSA-ghv9-86vm-4v8m (critical, Windows command injection) in cross-spawn <7.1.0, via expo > @expo/cli.
+  "cross-spawn@>=7.0.0 <7.1.0": 7.1.2
